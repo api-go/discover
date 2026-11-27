@@ -14,6 +14,7 @@ test("health, metadata, POST retries, consecutive failures and Redis lifecycle",
   });
   const healthy = http.createServer(
     discover.middleware((req, res) => {
+      if (req.url === "/readyz") return discover.healthHandler(req, res);
       let data = "";
       req.on("data", (chunk) => (data += chunk));
       req.on("end", () => {
@@ -77,7 +78,7 @@ test("health, metadata, POST retries, consecutive failures and Redis lifecycle",
     response = await caller.post(app, "/submit", "payload");
     assert.equal(response.statusCode, 501);
     assert.equal(discover.getAppNodes(app)[badAddr].failedTimes, 0);
-    const health = await fetch("http://" + goodAddr + discover.healthPath);
+    const health = await fetch("http://" + goodAddr + "/readyz");
     assert.equal(health.status, 200);
     assert.equal(await health.text(), "OK");
     discover.setHealthHandler((req, res) => {
@@ -85,7 +86,7 @@ test("health, metadata, POST retries, consecutive failures and Redis lifecycle",
       res.end("draining");
     });
     assert.equal(
-      (await fetch("http://" + goodAddr + discover.healthPath)).status,
+      (await fetch("http://" + goodAddr + "/readyz")).status,
       503,
     );
     await discover.stop();

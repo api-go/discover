@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/api-go/discover"
 	"fmt"
+	"github.com/api-go/discover"
 	"io"
 	"net/http"
 	"os"
@@ -30,7 +30,7 @@ func main() {
 		case <-tick.C:
 		}
 	}
-	request, _ := http.NewRequest("GET", discover.HealthPath, nil)
+	request, _ := http.NewRequest("GET", "/readyz", nil)
 	response, _, err := discover.NewCaller(nil, nil).DoRequest(app, request)
 	if err != nil {
 		panic(err)

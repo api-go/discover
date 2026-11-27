@@ -1,7 +1,13 @@
 require 'webrick'
 require_relative '../ruby/lib/apigo_discover'
 server=WEBrick::HTTPServer.new(BindAddress:'127.0.0.1',Port:0,Logger:WEBrick::Log.new($stderr,WEBrick::Log::ERROR),AccessLog:[])
-app=ApigoDiscover.middleware(->(_) {[404,{},[]]})
+app=ApigoDiscover.middleware(lambda do |env|
+  if env['PATH_INFO']=='/readyz'
+    ApigoDiscover.healthHandler(method:env['REQUEST_METHOD'])
+  else
+    [404,{},[]]
+  end
+end)
 server.mount_proc('/') do |request,response|
  code,headers,body=app.call({'PATH_INFO'=>request.path,'REQUEST_METHOD'=>request.request_method,'REMOTE_ADDR'=>request.peeraddr[3],'HTTP_HOST'=>request.host,'rack.url_scheme'=>'http'})
  response.status=code;headers.each {|key,value| response[key]=value};response.body=body.to_a.join

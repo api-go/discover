@@ -19,7 +19,6 @@ public final class Discover {
 
   private Discover() {}
 
-  public static final String healthPath = "/_discover/health";
 
   public static final class Config {
 
@@ -501,20 +500,15 @@ public final class Discover {
   public static HttpHandler middleware(HttpHandler next) {
     return exchange -> {
       if (
-        exchange.getRequestURI().getPath().equals(healthPath)
-      ) healthHandler().handle(exchange);
-      else {
-        if (
-          exchange.getRequestHeaders().getFirst("X-Request-ID") == null
-        ) exchange
-          .getRequestHeaders()
-          .set("X-Request-ID", UUID.randomUUID().toString().replace("-", ""));
-        currentRequest.set(RequestContext.from(exchange));
-        try {
-          next.handle(exchange);
-        } finally {
-          currentRequest.remove();
-        }
+        exchange.getRequestHeaders().getFirst("X-Request-ID") == null
+      ) exchange
+        .getRequestHeaders()
+        .set("X-Request-ID", UUID.randomUUID().toString().replace("-", ""));
+      currentRequest.set(RequestContext.from(exchange));
+      try {
+        next.handle(exchange);
+      } finally {
+        currentRequest.remove();
       }
     };
   }

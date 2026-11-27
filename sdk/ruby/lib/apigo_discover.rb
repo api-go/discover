@@ -19,7 +19,6 @@ end
 return 1
 LUA
   SNAPSHOT_SCRIPT = "local out={}; local nodes=redis.call('HGETALL',KEYS[1]); for i=1,#nodes,2 do if redis.call('EXISTS',KEYS[1]..'_'..nodes[i])==1 then table.insert(out,nodes[i]);table.insert(out,nodes[i+1]);else redis.call('HDEL',KEYS[1],nodes[i]);end;end;return out"
-  HEALTH_PATH = '/_discover/health'.freeze
   RELAY = %w[x-real-ip x-forwarded-for x-user-id x-device-id x-client-app-name x-client-app-version x-session-id x-request-id x-host x-scheme x-user-agent].freeze
   @config = {registry:'redis://127.0.0.1:6379/15',app:'',weight:100,calls:{},callRetryTimes:10}
   @lock = Monitor.new
@@ -31,7 +30,6 @@ LUA
   @logger = Logger.new($stderr)
   class << self
     attr_reader :config
-    def healthPath; HEALTH_PATH; end
     def init
       return if @inited
       {registry:'REGISTRY',app:'APP',weight:'WEIGHT',calls:'CALLS'}.each do |key,name|
@@ -172,13 +170,9 @@ LUA
     end
     def middleware(app)
       lambda do |env|
-        if env['PATH_INFO']==HEALTH_PATH
-          healthHandler(method:env['REQUEST_METHOD'],env:env)
-        else
-          env['HTTP_X_REQUEST_ID']||=SecureRandom.hex(16)
-          previous=Thread.current[:discoverRequest];Thread.current[:discoverRequest]=fromRack(env)
-          begin;app.call(env);ensure;Thread.current[:discoverRequest]=previous;end
-        end
+        env['HTTP_X_REQUEST_ID']||=SecureRandom.hex(16)
+        previous=Thread.current[:discoverRequest];Thread.current[:discoverRequest]=fromRack(env)
+        begin;app.call(env);ensure;Thread.current[:discoverRequest]=previous;end
       end
     end
     def fromRack(env)

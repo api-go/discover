@@ -14,7 +14,7 @@ Discover::stop();               // 由宿主生命周期调用
 
 newCaller 可接收 PSR-7 request 或归一化数组；Swoole middleware 提供当前协程请求上下文。支持 DISCOVER_REGISTRY/APP/WEIGHT/CALLS（JSON map）；configure 显式覆盖环境。
 
-固定 GET /_discover/health 未配置服务端注册或已确认注册时为 200/OK，常驻服务未确认注册时为 503；setHealthHandler((request)=>[status,headers,body]) 自定义。POST 与 GET 同样对传输故障/502–504 换节点；应用负责幂等。标准 Header 和 X-App-* 自动续传。多 worker 的共享服务地址必须由宿主统一持有注册生命周期。
+健康路由由应用显式挂载，可选用 SDK 健康处理器。POST 与 GET 同样对传输故障/502–504 换节点；应用负责幂等。标准 Header 和 X-App-* 自动续传。多 worker 的共享服务地址必须由宿主统一持有注册生命周期。
 
 传统 FPM 使用独立入口包 apigo/discover-fpm，不在每个请求中调用常驻 start/stop。
 
@@ -30,7 +30,7 @@ Pub/Sub accelerates reconciliation; periodic snapshots (about two seconds) repai
 
 Stop cancels retries, joins in-flight workers, then performs best-effort unregister. No worker may register after Stop finishes. If unregister cannot reach Redis, its lease expires after ten seconds. Redis recovery networking uses finite connect/read/write or command timeouts. Custom application health handlers continue to override the default.
 
-Default GET `/_discover/health` returns 503 while an active server has no confirmed registration and 200 after registration recovers. It reports the latest worker observation, not a synchronous Redis probe or a check of all business dependencies. Use a separate process-liveness endpoint if the supervisor must keep the process alive during a registry outage.
+Applications choose and mount their own health endpoint. The optional SDK health handler reports the latest confirmed registration state without synchronously checking dependencies.
 
 PHP-FPM does not own a persistent recovery worker or register a service. Its Start only initializes request-scoped discovery; calls use bounded Redis IO and may succeed on subsequent requests after Redis returns. Host registration remains the host/service manager's responsibility.
 

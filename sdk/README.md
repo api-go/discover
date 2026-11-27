@@ -14,7 +14,7 @@
 | 请求级调用器 | NewCaller(*http.Request, logger) | newCaller(原生请求或归一化上下文)，middleware 内可缺省请求 |
 | HTTP | Get/Post/Put/Delete/Head/Do/DoWithNode | get/post/put/delete/head/do/doWithNode（Java doRequest） |
 | 扩展 | SetRoute/SetLoadBalancer/SetLogger | setRoute/setLoadBalancer/setLogger |
-| 健康 | HealthPath/HealthHandler/SetHealthHandler/Middleware | healthPath/healthHandler/setHealthHandler/middleware（Ruby healthPath()） |
+| 健康 | HealthHandler/SetHealthHandler | healthHandler/setHealthHandler |
 | 原生流式响应 | Caller.DoRequest，调用方 Close body | 第一版其他 SDK 返回缓冲响应；未提供 ManualDoWithNode 的流式对应接口 |
 | 自动监听地址 | 旧 EasyStart 保留 | 由宿主已绑定的 listener 提供地址，避免抢占端口/重复启动服务器 |
 
@@ -40,7 +40,7 @@ Python Caller 是同步客户端；ASGI 业务应通过 `asyncio.to_thread(calle
 
 PHP 常驻入口需要 Swoole 和 Redis 扩展，使用协程 HTTP 客户端，不依赖 curl coroutine Hook。FPM 独立包 `apigo/discover-fpm` 共用核心，按请求读取发现；不会注册、心跳、订阅或注销服务。FPM 的节点注册与管理由宿主/服务管理器持有。
 
-固定健康接口 GET /_discover/health，未配置服务端注册或已确认注册时为 200/OK，常驻服务未确认注册时为 503，其他方法 405；应用可覆盖状态码及内容。SDK 不扫描其他节点。外部入口负责信任 IP/身份来源，自动续传不构成身份认证。应用扩展头使用 X-App-*，匹配忽略大小写，所有值均保留；HTTP 客户端可能按列表语义将重复字段合并为逗号分隔值。
+健康路由由应用显式挂载，可选用 SDK 健康处理器。SDK 不扫描其他节点。外部入口负责信任 IP/身份来源，自动续传不构成身份认证。应用扩展头使用 X-App-*，匹配忽略大小写，所有值均保留；HTTP 客户端可能按列表语义将重复字段合并为逗号分隔值。
 
 ## 最小接入
 
@@ -118,7 +118,7 @@ Pub/Sub accelerates reconciliation; periodic snapshots (about two seconds) repai
 
 Stop cancels retries, joins in-flight workers, then performs best-effort unregister. No worker may register after Stop finishes. If unregister cannot reach Redis, its lease expires after ten seconds. Redis recovery networking uses finite connect/read/write or command timeouts. Custom application health handlers continue to override the default.
 
-Default GET `/_discover/health` returns 503 while an active server has no confirmed registration and 200 after registration recovers. It reports the latest worker observation, not a synchronous Redis probe or a check of all business dependencies. Use a separate process-liveness endpoint if the supervisor must keep the process alive during a registry outage.
+Applications choose and mount their own health endpoint. The optional SDK health handler reports the latest confirmed registration state without synchronously checking dependencies.
 
 PHP-FPM does not own a persistent recovery worker or register a service. Its Start only initializes request-scoped discovery; calls use bounded Redis IO and may succeed on subsequent requests after Redis returns. Host registration remains the host/service manager's responsibility.
 

@@ -1,9 +1,9 @@
 package discover_test
 
 import (
+	"fmt"
 	"github.com/api-go/discover"
 	"github.com/api-go/redis"
-	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +35,7 @@ func TestRegistrationRecovery(t *testing.T) {
 	defer func() { discover.Stop(); discover.Config = original }()
 	health := func() int {
 		response := httptest.NewRecorder()
-		discover.HealthHandler().ServeHTTP(response, httptest.NewRequest("GET", discover.HealthPath, nil))
+		discover.HealthHandler().ServeHTTP(response, httptest.NewRequest("GET", "/readyz", nil))
 		return response.Code
 	}
 	before := time.Now()

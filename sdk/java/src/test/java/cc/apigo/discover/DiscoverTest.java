@@ -28,6 +28,7 @@ class DiscoverTest {
         exchange.close();
       })
     );
+    server.createContext("/readyz", Discover.healthHandler());
     server.start();
     String addr = "127.0.0.1:" + server.getAddress().getPort();
     String app = "discover-sdk-java-" + ProcessHandle.current().pid();
@@ -74,7 +75,7 @@ class DiscoverTest {
         client
           .send(
             HttpRequest.newBuilder(
-              URI.create("http://" + addr + Discover.healthPath)
+              URI.create("http://" + addr + "/readyz")
             ).build(),
             HttpResponse.BodyHandlers.ofString()
           )
@@ -89,7 +90,7 @@ class DiscoverTest {
         client
           .send(
             HttpRequest.newBuilder(
-              URI.create("http://" + addr + Discover.healthPath)
+              URI.create("http://" + addr + "/readyz")
             ).build(),
             HttpResponse.BodyHandlers.discarding()
           )

@@ -8,8 +8,6 @@ import (
 	"sync"
 )
 
-const HealthPath = "/_discover/health"
-
 var healthLock sync.RWMutex
 var healthHandler http.Handler
 
@@ -51,14 +49,10 @@ func HealthHandler() http.Handler {
 	})
 }
 
-// Middleware mounts the health path and fills missing request metadata.
+// Middleware fills missing request metadata.
 // External ingress must resolve trusted proxy/client identity before this middleware.
 func Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == HealthPath {
-			HealthHandler().ServeHTTP(w, r)
-			return
-		}
 		PrepareRequest(r)
 		next.ServeHTTP(w, r)
 	})

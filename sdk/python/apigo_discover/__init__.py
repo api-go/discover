@@ -13,7 +13,6 @@ from urllib.parse import urlsplit
 import httpx
 import redis
 
-healthPath = "/_discover/health"
 relayHeaders = frozenset(
     (
         "x-real-ip x-forwarded-for x-user-id x-device-id x-client-app-name x-client-app-version x-session-id x-request-id x-host x-scheme x-user-agent"
@@ -531,39 +530,24 @@ def asgi(app):
     """One-line ASGI mounting; lifespan registration stays with the server owner."""
 
     async def wrapped(scope, receive, send):
-        if scope["type"] == "http" and scope["path"] == healthPath:
-            code, headers, body = healthHandler(
-                {"method": scope["method"], "scope": scope}
-            )
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": code,
-                    "headers": [
-                        (k.lower().encode(), v.encode()) for k, v in headers.items()
-                    ],
-                }
-            )
-            await send({"type": "http.response.body", "body": body})
-        else:
-            context = None
-            if scope["type"] == "http":
-                scope["headers"] = list(scope.get("headers", []))
-                if not any(
-                    name.lower() == b"x-request-id" for name, _ in scope["headers"]
-                ):
-                    scope["headers"].append(
-                        (b"x-request-id", uuid.uuid4().hex.encode())
-                    )
-                context = fromASGI(scope)
-                context["_asgi"] = scope
+        context = None
+        if scope["type"] == "http":
+            scope["headers"] = list(scope.get("headers", []))
+            if not any(
+                name.lower() == b"x-request-id" for name, _ in scope["headers"]
+            ):
+                scope["headers"].append(
+                    (b"x-request-id", uuid.uuid4().hex.encode())
+                )
+            context = fromASGI(scope)
+            context["_asgi"] = scope
 
-            token = _requestContext.set(context) if context else None
-            try:
-                await app(scope, receive, send)
-            finally:
-                if token is not None:
-                    _requestContext.reset(token)
+        token = _requestContext.set(context) if context else None
+        try:
+            await app(scope, receive, send)
+        finally:
+            if token is not None:
+                _requestContext.reset(token)
 
     return wrapped
 
@@ -580,14 +564,6 @@ def fromASGI(scope):
 
 def wsgi(app):
     def wrapped(environ, startResponse):
-        if environ.get("PATH_INFO") == healthPath:
-            code, headers, body = healthHandler(
-                {"method": environ["REQUEST_METHOD"], "environ": environ}
-            )
-            from http import HTTPStatus
-
-            startResponse(f"{code} {HTTPStatus(code).phrase}", list(headers.items()))
-            return [body]
         environ.setdefault("HTTP_X_REQUEST_ID", uuid.uuid4().hex)
 
         def response():

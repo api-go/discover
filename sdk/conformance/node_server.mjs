@@ -2,6 +2,7 @@ import http from "node:http";
 import * as d from "../nodejs/index.js";
 const server = http.createServer(
   d.middleware((req, res) => {
+    if (req.url === "/readyz") return d.healthHandler(req, res);
     res.writeHead(404);
     res.end();
   }),

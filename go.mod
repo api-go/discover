@@ -10,7 +10,7 @@ require (
 	github.com/api-go/id v1.5.10
 	github.com/api-go/log v1.5.21
 	github.com/api-go/rand v1.5.5
-	github.com/api-go/redis v1.5.25
+	github.com/api-go/redis v1.5.26
 	github.com/gorilla/websocket v1.5.3
 	golang.org/x/net v0.54.0
 )

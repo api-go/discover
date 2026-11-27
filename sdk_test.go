@@ -1,10 +1,10 @@
 package discover_test
 
 import (
-	"github.com/api-go/discover"
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/api-go/discover"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,12 +17,14 @@ import (
 
 func TestHealthContract(t *testing.T) {
 	defer discover.SetHealthHandler(nil)
-	handler := discover.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	mux := http.NewServeMux()
+	mux.Handle("/readyz", discover.HealthHandler())
+	handler := discover.Middleware(mux)
 	for _, test := range []struct {
 		method, path string
 		code         int
 		body         string
-	}{{"GET", discover.HealthPath, 200, "OK"}, {"POST", discover.HealthPath, 405, ""}, {"GET", "/other", 204, ""}} {
+	}{{"GET", "/readyz", 200, "OK"}, {"POST", "/readyz", 405, ""}, {"GET", "/_discover/health", 404, "404 page not found\n"}} {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(test.method, test.path, nil))
 		if response.Code != test.code || response.Body.String() != test.body {
@@ -31,7 +33,7 @@ func TestHealthContract(t *testing.T) {
 	}
 	discover.SetHealthHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503); io.WriteString(w, "draining") }))
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest("GET", discover.HealthPath, nil))
+	handler.ServeHTTP(response, httptest.NewRequest("GET", "/readyz", nil))
 	if response.Code != 503 || response.Body.String() != "draining" {
 		t.Fatal(response)
 	}

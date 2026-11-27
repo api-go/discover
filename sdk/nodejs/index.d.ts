@@ -35,7 +35,6 @@ export interface Result {
   native: unknown;
 }
 export const config: Config;
-export const healthPath: string;
 export function init(): void;
 export function configure(value: Partial<Config>): void;
 export function start(addr?: string): Promise<boolean>;

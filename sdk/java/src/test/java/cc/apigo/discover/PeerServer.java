@@ -18,6 +18,7 @@ public class PeerServer {
         exchange.close();
       })
     );
+    server.createContext("/readyz", Discover.healthHandler());
     server.start();
     String addr = "127.0.0.1:" + server.getAddress().getPort();
     Discover.Config cfg = new Discover.Config();

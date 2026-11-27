@@ -2,9 +2,9 @@
 package main
 
 import (
+	"fmt"
 	"github.com/api-go/cast"
 	"github.com/api-go/discover"
-	"fmt"
 	"github.com/gorilla/websocket"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
@@ -30,6 +30,7 @@ func main() {
 	}
 	defer discover.Stop()
 	mux := http.NewServeMux()
+	mux.Handle("/readyz", discover.HealthHandler())
 	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		data, _ := cast.ToJSONBytes(map[string]any{"method": r.Method, "body": string(body), "headers": r.Header})

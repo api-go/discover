@@ -25,7 +25,6 @@ class Discover
     return 1
     LUA;
     private const snapshotScript = "local out={}; local nodes=redis.call('HGETALL',KEYS[1]); for i=1,#nodes,2 do if redis.call('EXISTS',KEYS[1]..'_'..nodes[i])==1 then table.insert(out,nodes[i]);table.insert(out,nodes[i+1]);else redis.call('HDEL',KEYS[1],nodes[i]);end;end;return out";
-    public const healthPath = "/_discover/health";
     public static array $config = [
         "registry" => "redis://127.0.0.1:6379/15",
         "app" => "",
@@ -496,40 +495,28 @@ class Discover
     }
     public static function middleware(callable $next): callable
     {
-        return fn(
-            array $request
-        ) => ($request["path"] ?? "") === self::healthPath ? self::healthHandler($request) : $next($request);
+        return fn(array $request) => $next($request);
     }
     public static function swooleMiddleware(callable $next): callable
     {
         return function ($request, $response) use ($next) {
-            if (($request->server["request_uri"] ?? "") !== self::healthPath) {
-                $context = \Swoole\Coroutine::getContext();
-                $request->header["x-request-id"] =
-                    $request->header["x-request-id"] ??
-                    bin2hex(random_bytes(16));
-                $context["discoverRequest"] = [
-                    "swooleRequest" => $request,
-                    "headers" => $request->header ?? [],
-                    "clientIP" => $request->server["remote_addr"] ?? "",
-                    "host" => $request->header["host"] ?? "",
-                    "userAgent" => $request->header["user-agent"] ?? "",
-                    "scheme" => "http",
-                ];
-                try {
-                    return $next($request, $response);
-                } finally {
-                    unset($context["discoverRequest"]);
-                }
+            $context = \Swoole\Coroutine::getContext();
+            $request->header["x-request-id"] =
+                $request->header["x-request-id"] ??
+                bin2hex(random_bytes(16));
+            $context["discoverRequest"] = [
+                "swooleRequest" => $request,
+                "headers" => $request->header ?? [],
+                "clientIP" => $request->server["remote_addr"] ?? "",
+                "host" => $request->header["host"] ?? "",
+                "userAgent" => $request->header["user-agent"] ?? "",
+                "scheme" => "http",
+            ];
+            try {
+                return $next($request, $response);
+            } finally {
+                unset($context["discoverRequest"]);
             }
-            [$code, $headers, $body] = self::healthHandler([
-                "method" => strtoupper($request->server["request_method"]),
-            ]);
-            $response->status($code);
-            foreach ($headers as $k => $v) {
-                $response->header($k, $v);
-            }
-            $response->end($body);
         };
     }
     public static function newCaller($request = null, $logger = null): Caller

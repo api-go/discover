@@ -11,7 +11,7 @@ Discover.Result result = Discover.newCaller().post("orders", "/submit", payloadB
 // 宿主关闭：Discover.stop();
 ```
 
-支持 DISCOVER_REGISTRY/APP/WEIGHT/CALLS（CALLS 为 JSON map），configure 显式覆盖环境。固定 GET /_discover/health 未配置服务端注册或已确认注册时为 200/OK，常驻服务未确认注册时为 503；setHealthHandler(HttpHandler) 自定义。缺省 HTTP/2/H2C（Upgrade）；`1` 为 HTTP/1.1。
+支持 DISCOVER_REGISTRY/APP/WEIGHT/CALLS（CALLS 为 JSON map），configure 显式覆盖环境。健康路由由应用显式挂载，可选用 SDK 健康处理器。缺省 HTTP/2/H2C（Upgrade）；`1` 为 HTTP/1.1。
 
 核心方法 lowerCamelCase。Java 无法使用 do 关键字，也不能声明与 Object.wait 冲突的静态 wait；分别采用 doRequest、waitForStop。其他核心 API：init/start/stop/isClient/isServer/newCaller/addExternalApp/getAppNodes/setNode/setRoute/setLoadBalancer/setLogger。
 
@@ -31,7 +31,7 @@ Pub/Sub accelerates reconciliation; periodic snapshots (about two seconds) repai
 
 Stop cancels retries, joins in-flight workers, then performs best-effort unregister. No worker may register after Stop finishes. If unregister cannot reach Redis, its lease expires after ten seconds. Redis recovery networking uses finite connect/read/write or command timeouts. Custom application health handlers continue to override the default.
 
-Default GET `/_discover/health` returns 503 while an active server has no confirmed registration and 200 after registration recovers. It reports the latest worker observation, not a synchronous Redis probe or a check of all business dependencies. Use a separate process-liveness endpoint if the supervisor must keep the process alive during a registry outage.
+Applications choose and mount their own health endpoint. The optional SDK health handler reports the latest confirmed registration state without synchronously checking dependencies.
 
 PHP-FPM does not own a persistent recovery worker or register a service. Its Start only initializes request-scoped discovery; calls use bounded Redis IO and may succeed on subsequent requests after Redis returns. Host registration remains the host/service manager's responsibility.
 

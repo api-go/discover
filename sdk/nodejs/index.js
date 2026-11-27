@@ -6,7 +6,6 @@ import http2 from "node:http2";
 import { randomUUID, randomInt } from "node:crypto";
 import WebSocket from "ws";
 const requestStorage = new AsyncLocalStorage();
-export const healthPath = "/_discover/health";
 export const config = {
   registry: "redis://127.0.0.1:6379/15",
   app: "",
@@ -330,8 +329,6 @@ export function healthHandler(request, response) {
 }
 export function middleware(next) {
   return (request, response) => {
-    if (request.url.split("?")[0] === healthPath)
-      return healthHandler(request, response);
     const controller = new AbortController();
     response.once("close", () => {
       if (!response.writableFinished)

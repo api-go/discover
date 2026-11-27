@@ -1,5 +1,12 @@
 # Test Report
 
+## v1.5.25 健康路由验证（2026-11-27）
+
+- `TestHealthContract` 覆盖显式挂载的 `/readyz`、默认及自定义响应、非 GET 请求和固定旧路径返回 404。注册恢复测试仍验证未就绪、恢复及再次失联。
+- `GOWORK=off` 下独立构建、全量测试和基准测试通过，使用正式 Redis v1.5.26。Apple M3 Max 上 DefaultLoadBalancer 为 15.49 ns/op，0 B/op、0 allocs/op。
+- 跨语言联调覆盖 Go 与 Python、Node.js、Java、Ruby、PHP 常驻及 FPM 的互通，以及由对端应用显式挂载的 `/readyz`。联调结束后测试注册与心跳均已清理。
+- `ai/tools/getExports` 不可用，以 `GOWORK=off go doc` 和源码核对公开处理器与中间件。
+
 ## v1.5.17 验证
 - `TestDynamicSubscriptionsDuringRestart` 使用 Redis DB15 验证重启期间并发新增订阅与停止；本地节点夹具独立于注册中心。
 - 验证握手取消及时返回，既不增加也不清零已有失败计数；默认 Open 不共享应用 CookieJar，多 Header 参数保留重复值。

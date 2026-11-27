@@ -12,6 +12,16 @@ Swoole\Coroutine\run(function () {
             $response->end();
         }),
     );
+    $server->handle("/readyz", function ($request, $response) {
+        [$code, $headers, $body] = Discover::healthHandler([
+            "method" => $request->server["request_method"],
+        ]);
+        $response->status($code);
+        foreach ($headers as $name => $value) {
+            $response->header($name, $value);
+        }
+        $response->end($body);
+    });
     $addr = "127.0.0.1:" . $server->port;
     Discover::configure([
         "app" => getenv("DISCOVER_TEST_PEER"),
