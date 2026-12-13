@@ -5,14 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/api-go/cast"
 	gohttp "github.com/api-go/http"
-	"github.com/api-go/id"
 	"github.com/api-go/log"
 )
 
@@ -59,7 +61,7 @@ type Caller struct {
 }
 
 func NewCaller(request *http.Request, logger *log.Logger) *Caller {
-	caller := &Caller{Request: request, logger: logger, requestID: id.MakeID(32)}
+	caller := &Caller{Request: request, logger: logger, requestID: newRequestID()}
 	if logger != nil {
 		caller.requestID = logger.GetTraceId()
 	}
@@ -226,6 +228,13 @@ func (c *Caller) doWithNode(manualDo bool, method, app, withNode, path string, d
 		contextHeaders.Set("Access-Token", callInfo.Token)
 	}
 	ctx = withRelayHeaders(ctx, contextHeaders)
+	stream, streaming := data.(io.Reader)
+	retryBeforeConnect := streaming && c.Request != nil && reflect.ValueOf(stream).Comparable() && stream == c.Request.Body
+	if retryBeforeConnect {
+		// The inbound HTTP server owns this body. A failed dial must not close
+		// it before another upstream has a chance to read it.
+		data = struct{ io.Reader }{stream}
+	}
 	retainResponse := func(res *gohttp.Result) {
 		if (manualDo || c.NoBody) && res.Response != nil && res.Response.Body != nil {
 			res.Response.Body = &nativeResponseBody{ReadCloser: res.Response.Body, release: cancelContext}
@@ -257,23 +266,20 @@ func (c *Caller) doWithNode(manualDo bool, method, app, withNode, path string, d
 		hc := getHttpClient(app, callInfo.Timeout, callInfo.HttpVersion == 2 && !callInfo.SSL)
 
 		var res *gohttp.Result
+		attemptContext := ctx
+		var connected atomic.Bool
+		if retryBeforeConnect {
+			attemptContext = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+				GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+			})
+		}
 
 		url := fmt.Sprintf("%s://%s%s", scheme, node.Addr, path)
 
-		{
-			if c.Request != nil {
-				if manualDo || c.NoBody {
-					res = hc.ManualDoContext(ctx, method, url, data, settedHeaders...)
-				} else {
-					res = hc.DoContext(ctx, method, url, data, settedHeaders...)
-				}
-			} else {
-				if manualDo || c.NoBody {
-					res = hc.ManualDoContext(ctx, method, url, data, settedHeaders...)
-				} else {
-					res = hc.DoContext(ctx, method, url, data, settedHeaders...)
-				}
-			}
+		if manualDo || c.NoBody {
+			res = hc.ManualDoContext(attemptContext, method, url, data, settedHeaders...)
+		} else {
+			res = hc.DoContext(attemptContext, method, url, data, settedHeaders...)
 		}
 
 		responseTime := time.Since(startTime)
@@ -297,7 +303,10 @@ func (c *Caller) doWithNode(manualDo bool, method, app, withNode, path string, d
 			if failedTimes >= Config.CallRetryTimes {
 				c.logError("node avoided locally due to high failures", "app", app, "node", node.Addr)
 			}
-			if _, streaming := data.(io.Reader); streaming {
+			var dialError *net.OpError
+			failedBeforeConnect := retryBeforeConnect && !connected.Load() &&
+				errors.As(res.Error, &dialError) && dialError.Op == "dial"
+			if streaming && !failedBeforeConnect {
 				retainResponse(res)
 				return res, node.Addr
 			}

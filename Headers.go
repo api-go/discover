@@ -1,9 +1,8 @@
 package discover
 
 import (
-	gohttp "github.com/api-go/http"
-	"github.com/api-go/id"
 	"context"
+	gohttp "github.com/api-go/http"
 	"net"
 	"net/http"
 	"strings"
@@ -51,7 +50,7 @@ func relayRequestHeaders(request *http.Request) http.Header {
 		}
 	}
 	if headers.Get(HeaderRequestId) == "" {
-		headers.Set(HeaderRequestId, id.MakeID(32))
+		headers.Set(HeaderRequestId, newRequestID())
 	}
 	return headers
 }
@@ -76,7 +75,7 @@ func withRelayHeaders(ctx context.Context, headers http.Header) context.Context 
 
 func (c *Caller) relayHeaders() http.Header {
 	headers := relayRequestHeaders(c.Request)
-	if c.requestID != "" && c.Request != nil && c.Request.Header.Get(HeaderRequestId) == "" {
+	if c.requestID != "" && (c.Request == nil || c.Request.Header.Get(HeaderRequestId) == "") {
 		headers.Set(HeaderRequestId, c.requestID)
 	}
 	return headers

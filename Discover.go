@@ -40,6 +40,7 @@ var (
 	_calls        = map[string]*callInfoType{}
 	_appNodes     = map[string]map[string]*NodeInfo{}
 	appSubscribed = map[string]bool{}
+	appSnapshots  sync.Map
 
 	settedRoute        func(*AppClient, *http.Request) = nil
 	settedLoadBalancer LoadBalancer                    = &DefaultLoadBalancer{}
@@ -438,7 +439,37 @@ func addApp(app, callConf string, fetch bool) bool {
 
 // A failed snapshot never clears last-known nodes. The script observes membership
 // and leases atomically, and never deletes a live registration.
+type appSnapshot struct {
+	sync.Mutex
+	lastRead time.Time
+}
+
 func fetchApp(pool *redis.Redis, app string) error {
+	return readAppSnapshot(pool, app, false)
+}
+
+func fetchAppOnMiss(app string) {
+	appLock.RLock()
+	pool := clientRedisPool
+	running := heartbeatStop != nil
+	appLock.RUnlock()
+	if running && pool != nil {
+		_ = readAppSnapshot(pool, app, true)
+	}
+}
+
+func readAppSnapshot(pool *redis.Redis, app string, onMiss bool) error {
+	value, ok := appSnapshots.Load(app)
+	if !ok {
+		value, _ = appSnapshots.LoadOrStore(app, new(appSnapshot))
+	}
+	snapshot := value.(*appSnapshot)
+	snapshot.Lock()
+	defer snapshot.Unlock()
+	if onMiss && (len(getAppNodes(app)) > 0 || time.Since(snapshot.lastRead) < 250*time.Millisecond) {
+		return nil
+	}
+	defer func() { snapshot.lastRead = time.Now() }()
 	result := pool.Do("EVAL", `local out={}; local nodes=redis.call('HGETALL',KEYS[1]); for i=1,#nodes,2 do if redis.call('EXISTS',KEYS[1]..'_'..nodes[i])==1 then table.insert(out,nodes[i]);table.insert(out,nodes[i+1]);else redis.call('HDEL',KEYS[1],nodes[i]);end;end;return out`, 1, app)
 	if result.Error != nil {
 		return result.Error

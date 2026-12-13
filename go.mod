@@ -8,7 +8,7 @@ require (
 	github.com/api-go/file v1.5.11
 	github.com/api-go/http v1.5.19
 	github.com/api-go/id v1.5.10
-	github.com/api-go/log v1.5.21
+	github.com/api-go/log v1.5.22
 	github.com/api-go/rand v1.5.5
 	github.com/api-go/redis v1.5.26
 	github.com/gorilla/websocket v1.5.3

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/api-go/discover"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,65 @@ import (
 	"testing"
 	"time"
 )
+
+func TestInboundStreamRetriesOnlyBeforeConnecting(t *testing.T) {
+	discover.Init()
+	original := discover.Config
+	discover.Config.Registry = ""
+	defer func() { discover.Config = original }()
+	const app = "discover-sdk-inbound-stream"
+	discover.AddExternalApp(app, "1")
+	var delivered atomic.Int64
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		delivered.Add(1)
+		body, err := io.ReadAll(r.Body)
+		if err != nil || string(body) != "streamed payload" {
+			t.Errorf("unexpected body %q, %v", body, err)
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer backend.Close()
+	addr := strings.TrimPrefix(backend.URL, "http://")
+	discover.SetNode(app, addr, 100)
+	defer discover.SetNode(app, addr, 0)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := listener.Addr().String()
+	listener.Close()
+	discover.SetNode(app, refused, 100)
+	defer discover.SetNode(app, refused, 0)
+	defer discover.SetLoadBalancer(&discover.DefaultLoadBalancer{})
+	discover.SetLoadBalancer(&preferNode{addr: refused})
+	call := func() int {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, "/submit", strings.NewReader("streamed payload"))
+		caller := discover.NewCaller(request, nil)
+		caller.NoBody = true
+		result, _ := caller.ManualDoWithNode(request.Method, app, "", request.URL.Path, request.Body)
+		if result.Error != nil || result.Response == nil {
+			t.Fatalf("proxy call: %v", result.Error)
+		}
+		defer result.Response.Body.Close()
+		return result.Response.StatusCode
+	}
+	if status := call(); status != http.StatusAccepted || delivered.Load() != 1 {
+		t.Fatalf("dial failover status %d, writes %d", status, delivered.Load())
+	}
+	uncertain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer uncertain.Close()
+	uncertainAddr := strings.TrimPrefix(uncertain.URL, "http://")
+	discover.SetNode(app, uncertainAddr, 100)
+	defer discover.SetNode(app, uncertainAddr, 0)
+	discover.SetLoadBalancer(&preferNode{addr: uncertainAddr})
+	if status := call(); status != http.StatusBadGateway || delivered.Load() != 1 {
+		t.Fatalf("connected failure status %d, writes to other backend %d", status, delivered.Load())
+	}
+}
 
 func TestHealthContract(t *testing.T) {
 	defer discover.SetHealthHandler(nil)

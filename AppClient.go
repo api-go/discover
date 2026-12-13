@@ -32,10 +32,13 @@ func (ac *AppClient) Next(app string, request *http.Request) *NodeInfo {
 func (ac *AppClient) CheckApp(app string) bool {
 	nodes := getAppNodes(app)
 	if nodes == nil {
-		if !addApp(app, "", true) {
+		if !addApp(app, "", true) && getAppNodes(app) == nil {
 			ac.logError("app not found", "app", app, "calls", Config.Calls)
 			return false
 		}
+	}
+	if len(nodes) == 0 {
+		fetchAppOnMiss(app)
 	}
 	return true
 }

@@ -144,3 +144,5 @@ Released GitHub dependencies; no local development replacements. Full tests and 
 v1.5.24: dependency alignment with safe v1.5.6 / crypto v1.5.11. Development uses explicit local replacements; remove before release. Public API unchanged.
 
 Release v1.5.24: verified with published dependencies and GOWORK=off; all temporary replacements have been removed. Earlier development-validation notes describe historical local checks.
+
+Go 调用端可通过 `SetRequestIDMaker(*id.IDMaker)` 接入框架的 ID 生成器。调用链传播已有 Trace ID，并记录下游状态及失败情况。

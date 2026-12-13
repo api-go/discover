@@ -169,3 +169,12 @@ GOWORK=off；移除全部 replace，使用已发布依赖。go mod tidy、go tes
 ```text
 BenchmarkDefaultLoadBalancer-16    	47487459	        25.24 ns/op	       0 B/op	       0 allocs/op
 ```
+
+## v1.5.26 验证（2026-12-13）
+
+- 使用正式依赖通过 `go test -v ./...`、`go test -bench=. ./...`。使用 `go doc -all` 核对导出接口。
+- 验证请求标识生成、跨服务传播及错误调用记录。
+
+```text
+BenchmarkDefaultLoadBalancer-16    	79895692	        15.05 ns/op	       0 B/op	       0 allocs/op
+```

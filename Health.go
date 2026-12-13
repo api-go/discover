@@ -2,7 +2,6 @@ package discover
 
 import (
 	gohttp "github.com/api-go/http"
-	"github.com/api-go/id"
 	"net"
 	"net/http"
 	"sync"
@@ -68,7 +67,7 @@ func PrepareRequest(request *http.Request) {
 		request.Header = make(http.Header)
 	}
 	if request.Header.Get(HeaderRequestId) == "" {
-		request.Header.Set(HeaderRequestId, id.MakeID(32))
+		request.Header.Set(HeaderRequestId, newRequestID())
 	}
 	if request.Header.Get(HeaderClientIp) == "" {
 		ip, _, err := net.SplitHostPort(request.RemoteAddr)
