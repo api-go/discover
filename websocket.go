@@ -74,8 +74,8 @@ func (c *Caller) OpenContext(ctx context.Context, app, path string, headers ...h
 			fields.Set(key, value)
 		}
 	}
-	if !appClient.CheckApp(app) {
-		return nil, nil, "", fmt.Errorf("app %s not found", app)
+	if err := appClient.checkApp(ctx, app); err != nil {
+		return nil, nil, "", err
 	}
 	info := getCallInfo(app)
 	if info == nil {

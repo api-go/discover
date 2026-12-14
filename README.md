@@ -29,7 +29,7 @@ discover:
 - `RelayHeaders`: 跨服务调用时自动透传的 Header 列表。
 
 ### 初始化与启动
-- `Start(addr string) bool`: 异步启动服务发现，指定当前节点的外部访问地址；true 表示任务启动，不表示注册成功。
+- `Start(addr string) bool`: 指定当前节点的外部访问地址。返回前应用调用配置并向 Redis 批量尝试读取一次目标节点，之后由后台任务继续注册和刷新。true 表示后台任务已启动。应用应在 Start 返回后再发起 Discover 调用。注册和节点刷新继续在后台执行。
 - `EasyStart() (string, int)`: 自动监听可用端口并启动服务发现。返回 IP 和端口。
 - `Stop()`: 停止服务，等待正在进行的心跳退出后注销节点（v1.5.15）。
 

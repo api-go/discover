@@ -16,6 +16,40 @@ import (
 	"time"
 )
 
+func TestStartAppliesTokenToExistingTarget(t *testing.T) {
+	discover.Init()
+	original := discover.Config
+	t.Cleanup(func() { discover.Config = original })
+	discover.Config.Calls = make(map[string]string)
+	discover.Config.Registry = "127.0.0.1:1"
+
+	const app = "discover-sdk-start-token"
+	discover.AddExternalApp(app, "1")
+	discover.Config.Calls = map[string]string{app: "1:synthetic-token"}
+	if !discover.Start("") {
+		t.Fatal("discover failed to start")
+	}
+	t.Cleanup(discover.Stop)
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		values := r.Header.Values("Access-Token")
+		if len(values) != 1 || values[0] != "synthetic-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(backend.Close)
+	addr := strings.TrimPrefix(backend.URL, "http://")
+	discover.SetNode(app, addr, 100)
+	t.Cleanup(func() { discover.SetNode(app, addr, 0) })
+
+	result := discover.NewCaller(nil, nil).Get(app, "/")
+	if result.Error != nil || result.Response == nil || result.Response.StatusCode != http.StatusNoContent {
+		t.Fatalf("request with startup token failed: response=%v error=%v", result.Response, result.Error)
+	}
+}
+
 func TestInboundStreamRetriesOnlyBeforeConnecting(t *testing.T) {
 	discover.Init()
 	original := discover.Config

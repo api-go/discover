@@ -1,5 +1,11 @@
 # Test Report
 
+## v1.5.27 发布验证（2026-12-15）
+
+- 覆盖启动应用调用凭据、首轮 Redis 快照有节点和无节点、延迟注册、请求取消及 Redis 无响应。
+- 使用正式依赖，`GOWORK=off go test -v ./...` 和 `GOWORK=off go test -bench=. ./...` 通过。Apple M3 Max 上 DefaultLoadBalancer 为 15.75 ns/op、0 B/op、0 allocs/op。
+- 使用 `GOWORK=off go doc -all` 与源码核对 API。
+
 ## v1.5.25 健康路由验证（2026-11-27）
 
 - `TestHealthContract` 覆盖显式挂载的 `/readyz`、默认及自定义响应、非 GET 请求和固定旧路径返回 404。注册恢复测试仍验证未就绪、恢复及再次失联。

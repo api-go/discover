@@ -1,6 +1,7 @@
 package discover
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -41,6 +42,8 @@ var (
 	_appNodes     = map[string]map[string]*NodeInfo{}
 	appSubscribed = map[string]bool{}
 	appSnapshots  sync.Map
+	nodeLookups   = map[string]chan struct{}{}
+	lookupWorkers sync.WaitGroup
 
 	settedRoute        func(*AppClient, *http.Request) = nil
 	settedLoadBalancer LoadBalancer                    = &DefaultLoadBalancer{}
@@ -91,7 +94,7 @@ func Init() {
 }
 
 // Start launches recovery workers; success means started, not registered.
-// Initial startup does not perform Redis network IO on the caller.
+// Start synchronously attempts one batched snapshot for configured targets.
 // Restart first drains the previous run using bounded recovery IO.
 func Start(addr string) bool {
 	lifecycleLock.Lock()
@@ -102,19 +105,25 @@ func Start(addr string) bool {
 	for app, conf := range calls {
 		addApp(app, conf, false)
 	}
+	pool := recoveryPool(Config.Registry, _logger)
+	snapshotErr := loadInitialSnapshots(pool, calls)
 	appLock.Lock()
 	myAddr, activeApp, registered = addr, Config.App, false
 	isServer = Config.App != "" && Config.Weight > 0 && addr != ""
-	serverRedisPool = recoveryPool(Config.Registry, _logger)
+	serverRedisPool = pool
 	clientRedisPool = serverRedisPool
 	pubsubRedisPool = recoveryPool(Config.Registry, _logger)
 	heartbeatStop, heartbeatDone = make(chan struct{}), make(chan struct{})
 	reconcileWake = make(chan struct{}, 1)
 	stop, done, wake := heartbeatStop, heartbeatDone, reconcileWake
-	pool, subscriptions := serverRedisPool, pubsubRedisPool
+	subscriptions := pubsubRedisPool
 	app, weight, server, logger := activeApp, Config.Weight, isServer, _logger
 	isClient = len(calls) > 0
 	appLock.Unlock()
+	if snapshotErr != nil {
+		logger.Warning("Discover: initial snapshot unavailable; retaining nodes", "error", snapshotErr.Error())
+		wakeReconcile()
+	}
 	// Subscription callbacks only wake the reconciler; they never perform network IO.
 	for name := range calls {
 		subscribeApp(subscriptions, name)
@@ -163,6 +172,12 @@ func reconcile(stop <-chan struct{}, wake <-chan struct{}, pool *redis.Redis, lo
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
+		select {
+		case <-stop:
+			return
+		case <-wake:
+		case <-ticker.C:
+		}
 		for app := range getCalls() {
 			select {
 			case <-stop:
@@ -173,12 +188,6 @@ func reconcile(stop <-chan struct{}, wake <-chan struct{}, pool *redis.Redis, lo
 				logger.Warning("Discover: snapshot unavailable; retaining nodes", "app", app, "error", err.Error())
 				lastFailure = time.Now()
 			}
-		}
-		select {
-		case <-stop:
-			return
-		case <-wake:
-		case <-ticker.C:
 		}
 	}
 }
@@ -216,6 +225,7 @@ func stopRun() {
 	if done != nil {
 		<-done
 	}
+	lookupWorkers.Wait()
 	appLock.Lock()
 	server, pool, app, addr := isServer, serverRedisPool, activeApp, myAddr
 	isServer, isClient, registered = false, false, false
@@ -388,12 +398,6 @@ func addApp(app, callConf string, fetch bool) bool {
 	if Config.Calls == nil {
 		Config.Calls = make(map[string]string)
 	}
-	if Config.Calls[app] == callConf && _appNodes[app] != nil {
-		appLock.Unlock()
-		return false
-	}
-	Config.Calls[app] = callConf
-
 	callInfo := &callInfoType{
 		Timeout:     10 * time.Second,
 		HttpVersion: 2,
@@ -424,6 +428,13 @@ func addApp(app, callConf string, fetch bool) bool {
 		}
 	}
 
+	// Start may receive a replacement Config.Calls map before the parsed settings are updated.
+	if current := _calls[app]; current != nil && *current == *callInfo &&
+		Config.Calls[app] == callConf && _appNodes[app] != nil {
+		appLock.Unlock()
+		return false
+	}
+	Config.Calls[app] = callConf
 	_calls[app] = callInfo
 	if _appNodes[app] == nil {
 		_appNodes[app] = make(map[string]*NodeInfo)
@@ -444,17 +455,127 @@ type appSnapshot struct {
 	lastRead time.Time
 }
 
+const readSnapshotScript = `
+local function readSnapshot(app)
+  local live = {}
+  local nodes = redis.call('HGETALL', app)
+  for i = 1, #nodes, 2 do
+    if redis.call('EXISTS', app .. '_' .. nodes[i]) == 1 then
+      table.insert(live, nodes[i])
+      table.insert(live, nodes[i+1])
+    else
+      redis.call('HDEL', app, nodes[i])
+    end
+  end
+  return live
+end
+`
+
+func loadInitialSnapshots(pool *redis.Redis, calls map[string]string) error {
+	if len(calls) == 0 {
+		return nil
+	}
+	args := make([]any, 0, len(calls)+2)
+	args = append(args, readSnapshotScript+`
+local snapshots = {}
+for _, app in ipairs(KEYS) do
+  local ok, nodes = pcall(readSnapshot, app)
+  if ok then
+    snapshots[app] = #nodes == 0 and cjson.null or nodes
+  end
+end
+return cjson.encode(snapshots)
+`, len(calls))
+	for app := range calls {
+		args = append(args, app)
+	}
+	result := pool.Do("EVAL", args...)
+	if result.Error != nil {
+		return result.Error
+	}
+	var snapshots map[string][]string
+	if err := result.To(&snapshots); err != nil {
+		return err
+	}
+	for app, nodes := range snapshots {
+		applyAppSnapshot(app, nodes)
+	}
+	if len(snapshots) != len(calls) {
+		return fmt.Errorf("read %d of %d configured targets", len(snapshots), len(calls))
+	}
+	return nil
+}
+
 func fetchApp(pool *redis.Redis, app string) error {
 	return readAppSnapshot(pool, app, false)
 }
 
-func fetchAppOnMiss(app string) {
-	appLock.RLock()
-	pool := clientRedisPool
-	running := heartbeatStop != nil
-	appLock.RUnlock()
-	if running && pool != nil {
+const (
+	snapshotRetryInterval = 250 * time.Millisecond
+	nodeLookupTimeout     = 750 * time.Millisecond
+)
+
+func fetchAppOnMiss(ctx context.Context, app string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	appLock.Lock()
+	stop, pool := heartbeatStop, clientRedisPool
+	if len(_appNodes[app]) > 0 || stop == nil || pool == nil {
+		appLock.Unlock()
+		return nil
+	}
+	done := nodeLookups[app]
+	if done == nil {
+		done = make(chan struct{})
+		nodeLookups[app] = done
+		lookupWorkers.Add(1)
+		go lookupNodes(stop, pool, app, done)
+	}
+	appLock.Unlock()
+
+	timeout := time.NewTimer(nodeLookupTimeout)
+	defer timeout.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+	case <-stop:
+	case <-timeout.C:
+	}
+	return ctx.Err()
+}
+
+func lookupNodes(stop <-chan struct{}, pool *redis.Redis, app string, done chan struct{}) {
+	defer lookupWorkers.Done()
+	defer func() {
+		appLock.Lock()
+		delete(nodeLookups, app)
+		close(done)
+		appLock.Unlock()
+	}()
+	deadline := time.Now().Add(nodeLookupTimeout)
+	retry := time.NewTimer(snapshotRetryInterval)
+	defer retry.Stop()
+	for time.Now().Before(deadline) {
+		select {
+		case <-stop:
+			return
+		default:
+		}
 		_ = readAppSnapshot(pool, app, true)
+		appLock.RLock()
+		found := len(_appNodes[app]) > 0
+		appLock.RUnlock()
+		if found {
+			return
+		}
+		retry.Reset(snapshotRetryInterval)
+		select {
+		case <-stop:
+			return
+		case <-retry.C:
+		}
 	}
 }
 
@@ -466,15 +587,24 @@ func readAppSnapshot(pool *redis.Redis, app string, onMiss bool) error {
 	snapshot := value.(*appSnapshot)
 	snapshot.Lock()
 	defer snapshot.Unlock()
-	if onMiss && (len(getAppNodes(app)) > 0 || time.Since(snapshot.lastRead) < 250*time.Millisecond) {
-		return nil
+	if onMiss {
+		appLock.RLock()
+		found := len(_appNodes[app]) > 0
+		appLock.RUnlock()
+		if found || time.Since(snapshot.lastRead) < snapshotRetryInterval {
+			return nil
+		}
 	}
 	defer func() { snapshot.lastRead = time.Now() }()
-	result := pool.Do("EVAL", `local out={}; local nodes=redis.call('HGETALL',KEYS[1]); for i=1,#nodes,2 do if redis.call('EXISTS',KEYS[1]..'_'..nodes[i])==1 then table.insert(out,nodes[i]);table.insert(out,nodes[i+1]);else redis.call('HDEL',KEYS[1],nodes[i]);end;end;return out`, 1, app)
+	result := pool.Do("EVAL", readSnapshotScript+`return readSnapshot(KEYS[1])`, 1, app)
 	if result.Error != nil {
 		return result.Error
 	}
-	values := result.Strings()
+	applyAppSnapshot(app, result.Strings())
+	return nil
+}
+
+func applyAppSnapshot(app string, values []string) {
 	live := make(map[string]int, len(values)/2)
 	for index := 0; index+1 < len(values); index += 2 {
 		live[values[index]] = cast.Int(values[index+1])
@@ -487,7 +617,6 @@ func readAppSnapshot(pool *redis.Redis, app string, onMiss bool) error {
 	for addr, weight := range live {
 		pushNode(app, addr, weight)
 	}
-	return nil
 }
 
 func getAppNodes(app string) map[string]*NodeInfo {

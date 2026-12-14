@@ -74,14 +74,6 @@ func (c *Caller) DoRequest(app string, request *http.Request) (returnedResponse 
 		}
 	}
 
-	if !ac.CheckApp(app) {
-		return nil, "", fmt.Errorf("app %s not found", app)
-	}
-	info := getCallInfo(app)
-	timeout := 10 * time.Second
-	if info != nil {
-		timeout = info.Timeout
-	}
 	cleanup := []func(){}
 	handedOff := false
 	release := func() {
@@ -100,6 +92,14 @@ func (c *Caller) DoRequest(app string, request *http.Request) (returnedResponse 
 		stop := context.AfterFunc(c.Request.Context(), cancel)
 		cleanup = append(cleanup, func() { stop(); cancel() })
 		ctx = linked
+	}
+	if err := ac.checkApp(ctx, app); err != nil {
+		return nil, "", err
+	}
+	info := getCallInfo(app)
+	timeout := 10 * time.Second
+	if info != nil {
+		timeout = info.Timeout
 	}
 	if timeout > 0 {
 		limited, cancel := context.WithTimeout(ctx, timeout)

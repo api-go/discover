@@ -185,8 +185,12 @@ func (c *Caller) doWithNode(manualDo bool, method, app, withNode, path string, d
 		path = appClient.Path
 	}
 
-	if !appClient.CheckApp(app) {
-		return &gohttp.Result{Error: fmt.Errorf("app %s not found", app)}, ""
+	ctx := context.Background()
+	if c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	if err := appClient.checkApp(ctx, app); err != nil {
+		return &gohttp.Result{Error: err}, ""
 	}
 
 	callInfo := getCallInfo(app)
@@ -211,10 +215,6 @@ func (c *Caller) doWithNode(manualDo bool, method, app, withNode, path string, d
 			cancelContext()
 		}
 	}()
-	ctx := context.Background()
-	if c.Request != nil {
-		ctx = c.Request.Context()
-	}
 	if callInfo.Timeout > 0 {
 		limited, cancel := context.WithTimeout(ctx, callInfo.Timeout)
 		cancelContext = cancel

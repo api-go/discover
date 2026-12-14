@@ -1,6 +1,8 @@
 package discover_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"github.com/api-go/discover"
 	"github.com/api-go/redis"
@@ -86,6 +88,23 @@ func TestRegistrationRecovery(t *testing.T) {
 	if health() != 200 {
 		t.Fatal("recovered server not ready")
 	}
+	t.Run("request waits for the first snapshot with a node", testRequestWaitsForNode)
+	discover.Stop()
+	const preloadedApp = "discover-recovery-preloaded"
+	const preloadedAddr = "127.0.0.1:23457"
+	preloadRegistry := redis.GetRedis(discover.Config.Registry, nil)
+	if err := preloadRegistry.Do("EVAL", "redis.call('SET',KEYS[2],'1','EX',10); return redis.call('HSET',KEYS[1],ARGV[1],100)", 2, preloadedApp, preloadedApp+"_"+preloadedAddr, preloadedAddr).Error; err != nil {
+		t.Fatal(err)
+	}
+	discover.Config.Calls = map[string]string{preloadedApp: "1", "discover-recovery-empty": "1"}
+	discover.SetNode("discover-recovery-empty", preloadedAddr, 100)
+	if !discover.Start("127.0.0.1:23456") {
+		t.Fatal("background lifecycle failed to start")
+	}
+	if discover.GetAppNodes(preloadedApp)[preloadedAddr] == nil || len(discover.GetAppNodes("discover-recovery-empty")) != 0 {
+		t.Fatal("Start returned before applying live and empty snapshots")
+	}
+	await(true)
 	stopRedis()
 	await(false)
 	if health() != 503 {
@@ -114,6 +133,52 @@ func TestRegistrationRecovery(t *testing.T) {
 	registry := redis.GetRedis(discover.Config.Registry, nil)
 	if registry.HEXISTS(discover.Config.App, "127.0.0.1:23456") || registry.EXISTS(discover.Config.App+"_127.0.0.1:23456") {
 		t.Fatal("stopped node re-registered in Redis")
+	}
+}
+
+func testRequestWaitsForNode(t *testing.T) {
+	const app = "discover-recovery-delayed-node"
+	discover.AddExternalApp(app, "1")
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer backend.Close()
+	addr := strings.TrimPrefix(backend.URL, "http://")
+	defer discover.SetNode(app, addr, 0)
+	registry := redis.GetRedis(discover.Config.Registry, nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	request := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	result := discover.NewCaller(request, nil).Get(app, "/")
+	if !errors.Is(result.Error, context.DeadlineExceeded) {
+		t.Fatalf("expected canceled node wait, got %v", result.Error)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		result := discover.NewCaller(nil, nil).Get(app, "/")
+		if result.Error != nil {
+			done <- result.Error
+		} else if result.Response == nil || result.Response.StatusCode != http.StatusNoContent {
+			done <- fmt.Errorf("unexpected backend response %v", result.Response)
+		} else {
+			done <- nil
+		}
+	}()
+	delay := time.NewTimer(40 * time.Millisecond)
+	defer delay.Stop()
+	select {
+	case err := <-done:
+		t.Fatalf("request returned before node registration: %v", err)
+	case <-delay.C:
+	}
+	// Write a live node without publishing a notification so the request must retry the snapshot.
+	if err := registry.Do("EVAL", "redis.call('SET',KEYS[2],'1','EX',10); return redis.call('HSET',KEYS[1],ARGV[1],100)", 2, app, app+"_"+addr, addr).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -192,8 +257,8 @@ func TestStartWithUnresponsiveRedis(t *testing.T) {
 	if !discover.Start("127.0.0.1:31001") {
 		t.Fatal("background lifecycle failed to start")
 	}
-	if time.Since(before) > 200*time.Millisecond {
-		t.Fatal("Start waited for an unresponsive Redis")
+	if time.Since(before) > 2*time.Second {
+		t.Fatal("initial snapshot exceeded the bounded Redis IO window")
 	}
 	tick := time.NewTimer(50 * time.Millisecond)
 	defer tick.Stop()

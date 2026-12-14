@@ -1,6 +1,8 @@
 package discover
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/api-go/log"
@@ -30,17 +32,23 @@ func (ac *AppClient) Next(app string, request *http.Request) *NodeInfo {
 }
 
 func (ac *AppClient) CheckApp(app string) bool {
-	nodes := getAppNodes(app)
-	if nodes == nil {
+	return ac.checkApp(context.Background(), app) == nil
+}
+
+func (ac *AppClient) checkApp(ctx context.Context, app string) error {
+	appLock.RLock()
+	nodes, known := _appNodes[app]
+	hasNodes := len(nodes) > 0
+	appLock.RUnlock()
+	if !known {
 		if !addApp(app, "", true) && getAppNodes(app) == nil {
-			ac.logError("app not found", "app", app, "calls", Config.Calls)
-			return false
+			return fmt.Errorf("app %s not found", app)
 		}
 	}
-	if len(nodes) == 0 {
-		fetchAppOnMiss(app)
+	if !hasNodes {
+		return fetchAppOnMiss(ctx, app)
 	}
-	return true
+	return nil
 }
 
 func (ac *AppClient) NextWithNode(app, withNode string, request *http.Request) *NodeInfo {

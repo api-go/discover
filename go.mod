@@ -20,7 +20,7 @@ require (
 	github.com/api-go/encoding v1.5.9 // indirect
 	github.com/api-go/jsmod v1.5.6 // indirect
 	github.com/api-go/safe v1.5.6 // indirect
-	github.com/api-go/shell v1.5.9 // indirect
+	github.com/api-go/shell v1.5.10 // indirect
 	github.com/api-go/timer v1.5.2 // indirect
 	github.com/gomodule/redigo v1.9.3 // indirect
 	golang.org/x/crypto v0.52.0 // indirect
